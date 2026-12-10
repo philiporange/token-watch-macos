@@ -1,0 +1,100 @@
+{
+  "name": "token_watch_macos",
+  "short_description": "A macOS menu bar app, iPhone companion and Python server that show Claude, Codex, Gemini and other AI coding-plan usage and pacing.",
+  "long_description": "Token Watch reads the local credentials of the Claude, Codex, Gemini (via agy), z.ai, Muse, AliCloud Token Plan and Command Code command-line tools and shows each provider's five-hour, weekly or monthly limits and model-specific limits in the macOS menu bar, with pacing projections and a local usage history stored in SQLite. It can list and redeem banked reset credits for Claude and Codex, optionally applying them automatically shortly before they expire. An optional local HTTP API exposes the readings as JSON on loopback or, with a pairing key, on the local network for the SwiftUI iPhone companion app. A FastAPI server in server/ provides the same readings, history and a web dashboard for hosts that are not Macs.",
+  "keywords": [
+    "macos",
+    "menu-bar",
+    "swiftui",
+    "ai-usage",
+    "quota-monitor",
+    "claude",
+    "codex",
+    "gemini",
+    "usage-history",
+    "rate-limits",
+    "ios",
+    "fastapi",
+    "dashboard"
+  ],
+  "primary_language": "swift",
+  "languages": ["swift", "python", "javascript", "html", "css", "bash"],
+  "frameworks": ["SwiftUI", "AppKit", "Network.framework", "SQLite3", "FastAPI", "uvicorn", "httpx", "peewee", "pytest"],
+  "modules": [
+    {
+      "name": "TokenWatchApp",
+      "path": "app/Sources/TokenWatch/TokenWatchApp.swift",
+      "description": "Entry point of the macOS accessory app that wires up the usage store, status item, options and history windows, and the local API server."
+    },
+    {
+      "name": "UsageStore",
+      "path": "app/Sources/TokenWatch/UsageStore.swift",
+      "description": "Observable store that polls every provider probe, applies the auto-refresh interval, and manages banked-reset redemption and automatic application."
+    },
+    {
+      "name": "Models",
+      "path": "app/Sources/TokenWatch/Models.swift",
+      "description": "Defines the provider kinds, usage windows, provider snapshots and auto-refresh intervals shared across the app."
+    },
+    {
+      "name": "StatusItemController",
+      "path": "app/Sources/TokenWatch/StatusItemController.swift",
+      "description": "Owns the menu bar status item, its popover and context menu, and repairs the item after sleep or display changes."
+    },
+    {
+      "name": "MenuContentView",
+      "path": "app/Sources/TokenWatch/MenuContentView.swift",
+      "description": "SwiftUI popover content showing provider cards, countdowns and banked resets, plus the options panel."
+    },
+    {
+      "name": "UsageAPIServer",
+      "path": "app/Sources/TokenWatch/UsageAPIServer.swift",
+      "description": "Local HTTP server exposing usage, resets and history as JSON, with loopback access and bearer-key authorization for LAN clients."
+    },
+    {
+      "name": "UsageHistory",
+      "path": "app/Sources/TokenWatch/UsageHistory.swift",
+      "description": "SQLite-backed log of usage samples with ranges and average and trend projections to the next reset."
+    },
+    {
+      "name": "ClaudeProbe",
+      "path": "app/Sources/TokenWatch/ClaudeProbe.swift",
+      "description": "Reads Claude usage and banked reset grants from Claude Code's OAuth endpoints and redeems resets."
+    },
+    {
+      "name": "CodexProbe",
+      "path": "app/Sources/TokenWatch/CodexProbe.swift",
+      "description": "Reads Codex rate limits and reset credits through codex app-server and redeems credits."
+    },
+    {
+      "name": "GeminiProbe",
+      "path": "app/Sources/TokenWatch/GeminiProbe.swift",
+      "description": "Reads Gemini quota groups through agy's usage command or its stored credentials."
+    },
+    {
+      "name": "BankedResetReminders",
+      "path": "app/Sources/TokenWatch/BankedResetReminders.swift",
+      "description": "Schedules local notifications ahead of banked reset expiry on the Mac."
+    },
+    {
+      "name": "iOS TokenWatchApp",
+      "path": "ios/Sources/TokenWatchPhone/TokenWatchApp.swift",
+      "description": "Entry point of the SwiftUI iPhone companion app."
+    },
+    {
+      "name": "iOS UsageClient",
+      "path": "ios/Sources/TokenWatchCore/UsageClient.swift",
+      "description": "Client library used by the iPhone app to read the Mac's local API with a pairing key."
+    },
+    {
+      "name": "aipace_server.main",
+      "path": "server/aipace_server/main.py",
+      "description": "FastAPI application serving cached usage, refresh, history and banked-reset routes plus the static web dashboard."
+    },
+    {
+      "name": "aipace_server.history",
+      "path": "server/aipace_server/history.py",
+      "description": "Stores usage samples in SQLite and computes history series with average and trend projections."
+    }
+  ]
+}
