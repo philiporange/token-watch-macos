@@ -47,6 +47,8 @@ Claude and Codex can grant account reset credits that you redeem when you choose
 - Codex credits come from `codex app-server` (`account/rateLimits/read`) and are redeemed with `account/rateLimitResetCredit/consume`, the same path as the CLI's `/usage` → Redeem.
 - Claude grants come from the Claude Code OAuth usage endpoint (`cedar_ember`) and are redeemed through `reset_rate_limits`, the same path as Claude Code's `/limit-reset`. Some Claude offers can only be redeemed on claude.ai or Claude Desktop; Token Watch lists them with that note and disables **Apply**.
 
+Claude grants come in 5-hour, weekly, full, and Fable reset kinds; Fable resets return what Fable used to the weekly limit. Several resets of one kind appear as one entry with a remaining count, and any grant Claude reports as usable now can be applied.
+
 **Options → Banked resets → Apply banked resets automatically before they expire** (off by default) redeems a usable reset N minutes before it expires (default 5) while Token Watch is open. It applies only the reset that is about to expire, refreshes first to confirm it is still usable, and reuses one idempotency key per reset so a retry cannot spend a second credit. If the provider reports nothing to reset, the credit is kept and expires unused. Enable automatic apply in only one place: either the Mac app or the Python server.
 
 The Mac and iPhone apps send notifications 24 hours, 12 hours, 4 hours, 1 hour, and 15 minutes before a banked reset expires (on by default; **Options → Banked resets** on the Mac, the provider's banked-reset section on the iPhone). Reminders are rescheduled after each reading, so a redeemed or withdrawn reset stops reminding. The iPhone schedules them locally from its last reading, so they arrive while the app is closed.
@@ -72,7 +74,7 @@ Options → Local API serves the app's current readings as JSON on `127.0.0.1` (
 - `GET /usage/<provider>` returns one provider: `five_hour`, `weekly`, `model_windows`, `banked_resets`, `detail`, `pace_delta`, and `updated_at`.
 - `GET /health` returns `{"status": "ok"}`.
 - `POST /refresh` requests fresh readings from every provider, waits for collection to finish, and returns the same payload as `GET /usage`. Concurrent refresh requests share collection work.
-- `GET /resets` lists every banked reset with its provider, `title`, `granted_at`, `expires_at`, `status`, `usable`, `remaining`, and `note`, soonest expiry first, plus the `auto_apply` setting. `GET /usage` also carries the setting as `banked_reset_auto_apply`.
+- `GET /resets` lists every banked reset with its provider, `title`, `kind` (`session`, `weekly`, `full`, `fable`, or null), `granted_at`, `expires_at`, `status`, `usable`, `remaining`, and `note`, soonest expiry first, plus the `auto_apply` setting. `GET /usage` also carries the setting as `banked_reset_auto_apply`.
 - `POST /resets/<provider>/<id>/apply` redeems one listed, usable reset, refreshes that provider, and returns `outcome`, `applied`, `message`, and the refreshed `usage`. It returns 404 for a reset that is no longer listed, 409 when it cannot be applied now, and 502 when the provider could not confirm the result. Clients must confirm with the user before calling it.
 - `GET /history?range=7d&provider=claude` returns the logged series for `24h`, `7d` (default), `30d`, `90d`, `365d`, or `all`, optionally for one provider. Each series has its `id` (such as `claude.weekly` or `claude.model:opus`), `label`, `kind`, saved `points` (`t`, `used`, `resets_at`), the `current` reading, and `projections` (`average` and `trend`, each with `rate_per_hour`, `at_reset`, `limit_at`, and the `from`/`to` points of the projected line).
 
@@ -101,7 +103,3 @@ Signing uses the development team in `ios/project.yml`. The project also opens d
 The `TokenWatchPhone` UI test scheme exercises a paired Mac connection on a physical iPhone. Its reset-alert test requests notification permission and sends one labelled test alert. The separate `TokenWatchOfflineCheck` scheme verifies saved readings with the Mac app stopped; restart the Mac app after that check. `TokenWatchRecoveryCheck` starts offline, emits `TOKEN_WATCH_RECOVERY_OFFLINE_OBSERVED`, and expects the host to restart the Mac app so the phone can reconnect automatically. Run only the test methods relevant to a change.
 
 For a personal device build, an optional, git-ignored `ios/Resources/BootstrapConnection.plist` can contain `address` and `token` strings. It pairs the app on first launch, then stores the connection in the iPhone Keychain. Omit this file from builds shared with anyone else.
-
-## License
-
-CC0 1.0 Universal (public domain) — see [LICENSE](LICENSE). Token Watch is a from-scratch, spec-based reimplementation; it began as a fork of [AIPace](https://github.com/lbybrilee/ai-pace) (MIT), whose code survives only in this repository's history under its original license.
