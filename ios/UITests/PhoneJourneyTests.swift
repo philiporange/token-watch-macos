@@ -39,6 +39,24 @@ final class PhoneJourneyTests: XCTestCase {
         capture("Restored dashboard")
     }
 
+    func testHistoryChartsAndScrubbing() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launch()
+        XCTAssertTrue(app.buttons["provider-Claude"].waitForExistence(timeout: 25))
+        app.buttons["history-button"].tap()
+        let chart = app.descendants(matching: .any)["history-chart-claude.weekly"].firstMatch
+        XCTAssertTrue(chart.waitForExistence(timeout: 20), "The paired Mac must supply Claude's weekly history.")
+        capture("Week history")
+        let start = chart.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5))
+        let end = chart.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.5))
+        start.press(forDuration: 0.5, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 3)
+        XCTAssertTrue(chart.exists)
+        app.buttons["history-range-30d"].tap()
+        XCTAssertTrue(chart.waitForExistence(timeout: 20))
+        capture("Month history")
+    }
+
     func testOfflineSnapshotRemainsVisible() throws {
         continueAfterFailure = false
         let app = XCUIApplication()
