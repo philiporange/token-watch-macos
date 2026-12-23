@@ -554,13 +554,20 @@ struct ClaudeRefreshErrorResponse: Decodable, Sendable {
 struct ClaudeCedarEmber: Decodable, Sendable {
     let eligible: Bool
     let ineligibleReason: String?
-    let nextGrantID: String?
     let cooldownUntil: String?
     let grants: [LossyGrant]
 
     enum CodingKeys: String, CodingKey {
         case eligible, grants
-        case ineligibleReason = "ineligible_reason", nextGrantID = "next_grant_id", cooldownUntil = "cooldown_until"
+        case ineligibleReason = "ineligible_reason", cooldownUntil = "cooldown_until"
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        eligible = try container.decode(Bool.self, forKey: .eligible)
+        ineligibleReason = try? container.decode(String.self, forKey: .ineligibleReason)
+        cooldownUntil = try? container.decode(String.self, forKey: .cooldownUntil)
+        grants = (try? container.decode([LossyGrant].self, forKey: .grants)) ?? []
     }
 
     struct LossyGrant: Decodable, Sendable {
@@ -570,18 +577,50 @@ struct ClaudeCedarEmber: Decodable, Sendable {
 
     struct Grant: Decodable, Sendable {
         let id: String
-        let label: String?
+        let label: String
         let resetsLeft: Int
         let startsAt: String?
         let endsAt: String?
-        let clears: [String]?
+        let clears: [String]
         let paused: Bool
         let usableNow: Bool
-        let useRequiresLimit: Bool?
+        let useRequiresLimit: Bool
+        let givesBackWeekly: Bool
+        let type: String?
+        let unavailableReason: String?
+
+        struct LossyString: Decodable, Sendable {
+            let value: String?
+            init(from decoder: Decoder) throws { value = try? String(from: decoder) }
+        }
+
         enum CodingKeys: String, CodingKey {
             case id, label, clears, paused
             case resetsLeft = "resets_left", startsAt = "starts_at", endsAt = "ends_at"
             case usableNow = "usable_now", useRequiresLimit = "use_requires_limit"
+            case givesBackWeekly = "gives_back_weekly", type
+            case unavailableReason = "unavailable_reason"
+        }
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            id = try container.decode(String.self, forKey: .id)
+            resetsLeft = try container.decode(Int.self, forKey: .resetsLeft)
+            label = (try? container.decode(String.self, forKey: .label)) ?? ""
+            startsAt = try? container.decode(String.self, forKey: .startsAt)
+            endsAt = try? container.decode(String.self, forKey: .endsAt)
+            let known = Set(["five_hour", "seven_day", "seven_day_overage_included",
+                "seven_day_opus", "seven_day_sonnet", "seven_day_cowork",
+                "seven_day_omelette", "seven_day_oauth_apps"])
+            clears = ((try? container.decode([LossyString].self, forKey: .clears)) ?? [])
+                .compactMap(\.value).filter { known.contains($0) }
+            paused = (try? container.decode(Bool.self, forKey: .paused)) ?? false
+            usableNow = (try? container.decode(Bool.self, forKey: .usableNow)) ?? false
+            useRequiresLimit = (try? container.decode(Bool.self, forKey: .useRequiresLimit)) ?? true
+            givesBackWeekly = (try? container.decode(Bool.self, forKey: .givesBackWeekly)) ?? false
+            let rawType = try? container.decode(String.self, forKey: .type)
+            type = ["session", "weekly", "full"].contains(rawType ?? "") ? rawType : nil
+            unavailableReason = try? container.decode(String.self, forKey: .unavailableReason)
         }
     }
 
@@ -592,8 +631,21 @@ struct ClaudeCedarEmber: Decodable, Sendable {
             guard let g = item.value, BankedReset.validID(g.id), g.resetsLeft >= 0 else { return nil }
             let expiry = parse(g.endsAt)
             let expired = expiry.map { $0 <= now } ?? false
-            let usable = eligible && g.id == nextGrantID && g.usableNow && !g.paused && !expired && !cooldown && g.resetsLeft > 0
+            let usable = eligible && g.usableNow && !g.paused && !expired && !cooldown && g.resetsLeft > 0
             let status = expired ? "expired" : g.resetsLeft == 0 ? "redeemed" : g.paused ? "paused" : usable ? "available" : "unavailable"
+            let clearSet = Set(g.clears)
+            let kind: String
+            if g.givesBackWeekly {
+                kind = "fable"
+            } else if let type = g.type {
+                kind = type
+            } else if clearSet == ["five_hour"] {
+                kind = "session"
+            } else if !clearSet.isEmpty && !clearSet.contains("five_hour") {
+                kind = "weekly"
+            } else {
+                kind = "full"
+            }
             var note: String?
             if !usable && !expired && g.resetsLeft > 0 {
                 if !eligible && ineligibleReason == "surface" {
@@ -602,16 +654,32 @@ struct ClaudeCedarEmber: Decodable, Sendable {
                     note = "Claude reports this reset is unavailable (\(ineligibleReason ?? "ineligible"))."
                 } else if cooldown {
                     note = "Claude allows another reset after \(parse(cooldownUntil)!.ISO8601Format())."
-                } else if !g.usableNow && g.useRequiresLimit == true {
+                } else if let reason = g.unavailableReason {
+                    switch reason {
+                    case "cooldown": note = "Claude allows another reset shortly."
+                    case "blocked_five_hour": note = "Can't be used while you're at your 5h limit."
+                    case "blocked_seven_day": note = "Can't be used while you're at your weekly limit."
+                    case "blocked_opus": note = "Can't be used while you're at your Opus weekly limit."
+                    case "blocked_sonnet": note = "Can't be used while you're at your Sonnet weekly limit."
+                    case "blocked_other": note = "Can't be used while you're at another limit it doesn't refill."
+                    case "cannot_clear": note = "Doesn't refill the limit you've reached."
+                    case "needs_limit": note = "Usable once you reach a limit it refills."
+                    default: note = "Claude reports this reset is unavailable right now."
+                    }
+                } else if !g.usableNow && g.useRequiresLimit {
                     note = "Claude allows this reset once you reach a limit."
                 }
             }
-            let names = ["five_hour": "5h", "seven_day": "weekly", "seven_day_opus": "Opus weekly", "seven_day_sonnet": "Sonnet weekly"]
-            let clears = (g.clears ?? []).map { names[$0] ?? $0 }
-            let label = g.label?.trimmingCharacters(in: .whitespacesAndNewlines)
-            return BankedReset(id: g.id, title: label.flatMap { $0.isEmpty ? nil : $0 } ?? "Claude limit reset",
-                detail: clears.isEmpty ? nil : "Refills " + clears.joined(separator: " and ") + " limits",
-                grantedAt: parse(g.startsAt), expiresAt: expiry, status: status, usable: usable, remaining: g.resetsLeft, note: note)
+            let names = ["five_hour": "5h", "seven_day": "weekly", "seven_day_overage_included": "Fable weekly",
+                "seven_day_opus": "Opus weekly", "seven_day_sonnet": "Sonnet weekly"]
+            let clears = g.clears.compactMap { names[$0] }
+            let title = ["session": "5-hour reset", "weekly": "Weekly reset", "full": "Full reset", "fable": "Fable reset"][kind]!
+            let label = g.label.trimmingCharacters(in: .whitespacesAndNewlines)
+            let detail = kind == "fable" ? "Returns what Fable used to your weekly limit" :
+                clears.isEmpty ? nil : "Refills " + clears.joined(separator: " and ") + " limits"
+            return BankedReset(id: g.id, title: label.isEmpty ? title : label,
+                detail: detail, grantedAt: parse(g.startsAt), expiresAt: expiry,
+                status: status, usable: usable, remaining: g.resetsLeft, note: note, kind: kind)
         }
     }
 }

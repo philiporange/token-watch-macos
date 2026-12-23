@@ -267,6 +267,7 @@ def test_resets_order_settings_and_payload_keys():
             "usable",
             "remaining",
             "note",
+            "kind",
         }
         for response in (client.get("/usage"), client.post("/refresh")):
             usage = response.json()

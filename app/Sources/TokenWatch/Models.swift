@@ -325,9 +325,10 @@ struct BankedReset: Identifiable, Sendable, Equatable, Encodable {
     var usable: Bool = false
     var remaining: Int = 0
     var note: String? = nil
+    var kind: String? = nil
 
     enum CodingKeys: String, CodingKey {
-        case id, title, status, usable, remaining, note
+        case id, title, status, usable, remaining, note, kind
         case detail = "description"
         case grantedAt = "granted_at"
         case expiresAt = "expires_at"
@@ -344,6 +345,7 @@ struct BankedReset: Identifiable, Sendable, Equatable, Encodable {
         try c.encode(usable, forKey: .usable)
         try c.encode(remaining, forKey: .remaining)
         try c.encode(note, forKey: .note)
+        try c.encode(kind, forKey: .kind)
     }
 
     static func validID(_ id: String) -> Bool {

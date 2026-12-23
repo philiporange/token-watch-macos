@@ -47,6 +47,7 @@ class BankedReset(BaseModel):
     usable: bool
     remaining: int
     note: str | None = None
+    kind: Literal["session", "weekly", "full", "fable"] | None = None
 
 
 class AutoApplySettings(BaseModel):

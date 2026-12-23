@@ -33,7 +33,7 @@ import Testing
             "starts_at": now.addingTimeInterval(-100).ISO8601Format(),
             "ends_at": now.addingTimeInterval(200).ISO8601Format(),
             "paused": false, "usable_now": true, "use_requires_limit": true, "clears": ["five_hour", "seven_day"]]
-        var block: [String: Any] = ["eligible": true, "next_grant_id": "g1", "grants": [grant, ["id": "malformed"]]]
+        var block: [String: Any] = ["eligible": true, "grants": [grant, ["id": "malformed"]]]
         let usable = try #require(claude(block: block).first)
         #expect(usable.usable && usable.status == "available")
         #expect(usable.detail == "Refills 5h and weekly limits")
@@ -66,6 +66,92 @@ import Testing
         for json in [#"{"cedar_ember":null}"#, #"{"cedar_ember":"bad"}"#, #"{"cedar_ember":{"eligible":"wrong","grants":[]}}"#, "{}"] {
             let usage = try JSONDecoder().decode(ClaudeUsageResponse.self, from: Data(json.utf8))
             #expect(usage.cedarEmber?.bankedResets(now: now).isEmpty ?? true)
+        }
+    }
+
+    @Test func claudeMultipleUsableGrantsAndDefaults() throws {
+        let block: [String: Any] = ["eligible": true, "next_grant_id": "other", "grants": [
+            ["id": "regular", "resets_left": 1, "clears": ["five_hour"], "usable_now": true],
+            ["id": "fable_1", "resets_left": 3, "gives_back_weekly": true,
+                "usable_now": true, "use_requires_limit": false]
+        ]]
+        let resets = try claude(block: block)
+        #expect(resets.count == 2)
+        #expect(resets.allSatisfy { $0.usable && $0.status == "available" })
+        #expect(resets[0].kind == "session" && resets[0].title == "5-hour reset")
+        #expect(resets[1].kind == "fable" && resets[1].title == "Fable reset")
+        #expect(resets[1].detail == "Returns what Fable used to your weekly limit")
+        #expect(resets[1].remaining == 3)
+
+        let minimal = try #require(claude(block: ["eligible": true,
+            "grants": [["id": "minimal", "resets_left": 1]]]).first)
+        #expect(minimal.kind == "full" && minimal.title == "Full reset")
+        #expect(!minimal.usable && minimal.status == "unavailable")
+        #expect(minimal.note == "Claude allows this reset once you reach a limit.")
+    }
+
+    @Test func claudeKindsAndOptionalFieldFallbacks() throws {
+        let cases: [([String: Any], String, String, String?)] = [
+            (["type": "session"], "session", "5-hour reset", nil),
+            (["type": "weekly"], "weekly", "Weekly reset", nil),
+            (["type": "full"], "full", "Full reset", nil),
+            (["type": "session", "gives_back_weekly": true], "fable", "Fable reset", "Returns what Fable used to your weekly limit"),
+            (["clears": ["five_hour"]], "session", "5-hour reset", "Refills 5h limits"),
+            (["clears": ["seven_day", "seven_day_omelette", "seven_day_overage_included"]],
+                "weekly", "Weekly reset", "Refills weekly and Fable weekly limits"),
+            (["clears": ["five_hour", "seven_day"]], "full", "Full reset", "Refills 5h and weekly limits"),
+            (["label": "  Named  ", "clears": ["seven_day", 4, "unknown"],
+                "paused": "bad", "usable_now": "bad", "use_requires_limit": "bad",
+                "type": "unknown", "gives_back_weekly": "bad", "starts_at": 8],
+                "weekly", "Named", "Refills weekly limits")
+        ]
+        for (fields, kind, title, detail) in cases {
+            let grant = ["id": "grant", "resets_left": 1] as [String: Any]
+            let reset = try #require(claude(block: ["eligible": true,
+                "grants": [grant.merging(fields) { _, new in new }]]).first)
+            #expect(reset.kind == kind)
+            #expect(reset.title == title)
+            #expect(reset.detail == detail)
+        }
+        #expect(try claude(block: ["eligible": true, "grants": [
+            ["id": "bool", "resets_left": true], ["id": "float", "resets_left": 1.5]
+        ]]).isEmpty)
+    }
+
+    @Test(arguments: [
+        ("cooldown", "Claude allows another reset shortly."),
+        ("blocked_five_hour", "Can't be used while you're at your 5h limit."),
+        ("blocked_seven_day", "Can't be used while you're at your weekly limit."),
+        ("blocked_opus", "Can't be used while you're at your Opus weekly limit."),
+        ("blocked_sonnet", "Can't be used while you're at your Sonnet weekly limit."),
+        ("blocked_other", "Can't be used while you're at another limit it doesn't refill."),
+        ("cannot_clear", "Doesn't refill the limit you've reached."),
+        ("needs_limit", "Usable once you reach a limit it refills."),
+        ("unavailable", "Claude reports this reset is unavailable right now."),
+        ("unknown", "Claude reports this reset is unavailable right now."),
+        ("non-string", "Claude allows this reset once you reach a limit.")
+    ])
+    func claudeUnavailableReasonNotes(reason: String, expected: String) throws {
+        let value: Any = reason == "non-string" ? 42 : reason
+        let reset = try #require(claude(block: ["eligible": true, "grants": [
+            ["id": "grant", "resets_left": 1, "usable_now": false, "unavailable_reason": value]
+        ]]).first)
+        #expect(reset.note == expected)
+    }
+
+    @Test func claudeMissingGrantListsAndKindEncoding() throws {
+        for block in [["eligible": true], ["eligible": true, "grants": "bad"]] as [[String: Any]] {
+            let data = try JSONSerialization.data(withJSONObject: ["cedar_ember": block])
+            let usage = try JSONDecoder().decode(ClaudeUsageResponse.self, from: data)
+            #expect(usage.cedarEmber != nil)
+            #expect(usage.cedarEmber?.bankedResets(now: now).isEmpty == true)
+        }
+        for (kind, expected) in [("fable", "fable"), (nil, nil)] as [(String?, String?)] {
+            let data = try JSONEncoder().encode(BankedReset(id: "id", title: "Reset", kind: kind))
+            let json = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+            #expect(json.keys.contains("kind"))
+            if let expected { #expect(json["kind"] as? String == expected) }
+            else { #expect(json["kind"] is NSNull) }
         }
     }
 
@@ -385,7 +471,7 @@ private actor ResetApplierSpy: BankedResetApplying {
         let resets = try #require(json["resets"] as? [[String: Any]])
         #expect(resets.compactMap { $0["id"] as? String } == ["early", "late", "none"])
         #expect(resets.first?["provider"] as? String == "codex")
-        #expect(Set(resets[0].keys) == Set(["provider", "id", "title", "description", "granted_at", "expires_at", "status", "usable", "remaining", "note"]))
+        #expect(Set(resets[0].keys) == Set(["provider", "id", "title", "description", "granted_at", "expires_at", "status", "usable", "remaining", "note", "kind"]))
         #expect((json["auto_apply"] as? [String: Any])?["enabled"] as? Bool == false)
         let bulk = try #require(try JSONSerialization.jsonObject(with: router.respond(method: "GET", path: "/usage").body) as? [String: Any])
         #expect(bulk["banked_reset_auto_apply"] != nil)

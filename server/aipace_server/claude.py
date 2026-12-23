@@ -616,8 +616,30 @@ def _parse_banked_resets(value: Any, now: datetime | None = None) -> list[Banked
     names = {
         "five_hour": "5h",
         "seven_day": "weekly",
+        "seven_day_overage_included": "Fable weekly",
         "seven_day_opus": "Opus weekly",
         "seven_day_sonnet": "Sonnet weekly",
+    }
+    known = set(names) | {
+        "seven_day_cowork",
+        "seven_day_omelette",
+        "seven_day_oauth_apps",
+    }
+    titles = {
+        "session": "5-hour reset",
+        "weekly": "Weekly reset",
+        "full": "Full reset",
+        "fable": "Fable reset",
+    }
+    unavailable_notes = {
+        "cooldown": "Claude allows another reset shortly.",
+        "blocked_five_hour": "Can't be used while you're at your 5h limit.",
+        "blocked_seven_day": "Can't be used while you're at your weekly limit.",
+        "blocked_opus": "Can't be used while you're at your Opus weekly limit.",
+        "blocked_sonnet": "Can't be used while you're at your Sonnet weekly limit.",
+        "blocked_other": "Can't be used while you're at another limit it doesn't refill.",
+        "cannot_clear": "Doesn't refill the limit you've reached.",
+        "needs_limit": "Usable once you reach a limit it refills.",
     }
     resets = []
     for grant in value["grants"]:
@@ -630,18 +652,32 @@ def _parse_banked_resets(value: Any, now: datetime | None = None) -> list[Banked
             continue
         if isinstance(left, bool) or not isinstance(left, int) or left < 0:
             continue
-        if any(
-            not isinstance(grant.get(key, False), bool)
-            for key in ("paused", "usable_now", "use_requires_limit")
-        ):
-            continue
         expires_at = _parse_date(grant.get("ends_at"))
         expired = expires_at is not None and expires_at <= now
-        paused = grant.get("paused", False)
+        paused = grant.get("paused") is True
+        usable_now = grant.get("usable_now") is True
+        requires_limit = grant.get("use_requires_limit")
+        requires_limit = requires_limit if isinstance(requires_limit, bool) else True
+        raw_clears = grant.get("clears")
+        clears = (
+            [item for item in raw_clears if isinstance(item, str) and item in known]
+            if isinstance(raw_clears, list)
+            else []
+        )
+        raw_type = grant.get("type")
+        if grant.get("gives_back_weekly") is True:
+            kind = "fable"
+        elif raw_type in ("session", "weekly", "full"):
+            kind = raw_type
+        elif set(clears) == {"five_hour"}:
+            kind = "session"
+        elif clears and "five_hour" not in clears:
+            kind = "weekly"
+        else:
+            kind = "full"
         usable = bool(
             value["eligible"]
-            and reset_id == value.get("next_grant_id")
-            and grant.get("usable_now")
+            and usable_now
             and not paused
             and not expired
             and not cooldown
@@ -671,27 +707,32 @@ def _parse_banked_resets(value: Any, now: datetime | None = None) -> list[Banked
                 note = (
                     f"Claude allows another reset after {cooldown_until.isoformat()}."
                 )
-            elif not grant.get("usable_now") and grant.get("use_requires_limit"):
+            elif isinstance(grant.get("unavailable_reason"), str):
+                note = unavailable_notes.get(
+                    grant["unavailable_reason"],
+                    "Claude reports this reset is unavailable right now.",
+                )
+            elif not usable_now and requires_limit:
                 note = "Claude allows this reset once you reach a limit."
-        clears = grant.get("clears")
-        clears = (
-            [names.get(item, item) for item in clears if isinstance(item, str)]
-            if isinstance(clears, list)
-            else []
-        )
+        clear_names = [names[item] for item in clears if item in names]
         resets.append(
             BankedReset(
                 id=reset_id,
-                title=_trimmed(grant.get("label")) or "Claude limit reset",
-                description="Refills " + " and ".join(clears) + " limits"
-                if clears
-                else None,
+                title=_trimmed(grant.get("label")) or titles[kind],
+                description=(
+                    "Returns what Fable used to your weekly limit"
+                    if kind == "fable"
+                    else "Refills " + " and ".join(clear_names) + " limits"
+                    if clear_names
+                    else None
+                ),
                 granted_at=_parse_date(grant.get("starts_at")),
                 expires_at=expires_at,
                 status=status,
                 usable=usable,
                 remaining=left,
                 note=note,
+                kind=kind,
             )
         )
     return resets

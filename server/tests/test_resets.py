@@ -107,6 +107,7 @@ def test_codex_credit_parsing():
     assert parsed[0].title == "Codex reset"
     assert parsed[0].granted_at == NOW
     assert [reset.remaining for reset in parsed] == [1, 0, 0, 0, 0]
+    assert all(reset.kind is None for reset in parsed)
     for block in (None, {}, {"credits": None}, {"credits": "bad"}):
         assert codex._parse_banked_resets(block, NOW) == []
 
@@ -129,7 +130,6 @@ def grant(**updates):
 def test_claude_cedar_mapping_and_malformed_blocks():
     block = {
         "eligible": True,
-        "next_grant_id": "grant",
         "grants": [grant(), None, grant(id="bad/id"), grant(resets_left="bad")],
     }
     parsed = claude._parse_banked_resets(block, NOW)
@@ -170,6 +170,99 @@ def test_claude_cedar_mapping_and_malformed_blocks():
         {"eligible": [], "grants": [grant()]},
     ):
         assert claude._parse_banked_resets(malformed, NOW) == []
+
+
+def test_claude_multiple_usable_grants_and_defaults():
+    block = {
+        "eligible": True,
+        "next_grant_id": "other",
+        "grants": [
+            {"id": "regular", "resets_left": 1, "clears": ["five_hour"], "usable_now": True},
+            {"id": "fable_1", "resets_left": 3, "gives_back_weekly": True,
+             "usable_now": True, "use_requires_limit": False},
+        ],
+    }
+    regular, fable = claude._parse_banked_resets(block, NOW)
+    assert regular.usable and regular.kind == "session" and regular.title == "5-hour reset"
+    assert fable.usable and fable.status == "available"
+    assert (fable.kind, fable.title, fable.description, fable.remaining) == (
+        "fable", "Fable reset", "Returns what Fable used to your weekly limit", 3
+    )
+    assert fable.model_dump(mode="json")["kind"] == "fable"
+
+    minimal = claude._parse_banked_resets(
+        {"eligible": True, "grants": [{"id": "minimal", "resets_left": 1}]}, NOW
+    )[0]
+    assert (minimal.kind, minimal.title, minimal.status, minimal.usable) == (
+        "full", "Full reset", "unavailable", False
+    )
+    assert minimal.note == "Claude allows this reset once you reach a limit."
+    assert BankedReset(id="other", title="Other", status="unknown", usable=False,
+                       remaining=0).model_dump()["kind"] is None
+
+
+@pytest.mark.parametrize(
+    "fields,kind,title,description",
+    [
+        ({"type": "session"}, "session", "5-hour reset", None),
+        ({"type": "weekly"}, "weekly", "Weekly reset", None),
+        ({"type": "full"}, "full", "Full reset", None),
+        ({"type": "session", "gives_back_weekly": True}, "fable", "Fable reset",
+         "Returns what Fable used to your weekly limit"),
+        ({"clears": ["five_hour"]}, "session", "5-hour reset", "Refills 5h limits"),
+        ({"clears": ["seven_day", "seven_day_omelette", "seven_day_overage_included"]},
+         "weekly", "Weekly reset", "Refills weekly and Fable weekly limits"),
+        ({"clears": ["five_hour", "seven_day"]}, "full", "Full reset",
+         "Refills 5h and weekly limits"),
+        ({"label": "  Named  ", "clears": ["seven_day", 4, "unknown"],
+          "paused": "bad", "usable_now": "bad", "use_requires_limit": "bad",
+          "type": "unknown", "gives_back_weekly": "bad", "starts_at": 8},
+         "weekly", "Named", "Refills weekly limits"),
+    ],
+)
+def test_claude_kinds_and_optional_field_fallbacks(fields, kind, title, description):
+    reset = claude._parse_banked_resets(
+        {"eligible": True, "grants": [{"id": "grant", "resets_left": 1} | fields]},
+        NOW,
+    )[0]
+    assert (reset.kind, reset.title, reset.description) == (kind, title, description)
+
+
+@pytest.mark.parametrize("left", [True, 1.5, "1", -1])
+def test_claude_invalid_required_grant_fields(left):
+    assert claude._parse_banked_resets(
+        {"eligible": True, "grants": [{"id": "grant", "resets_left": left}]}, NOW
+    ) == []
+
+
+@pytest.mark.parametrize(
+    "reason,expected",
+    [
+        ("cooldown", "Claude allows another reset shortly."),
+        ("blocked_five_hour", "Can't be used while you're at your 5h limit."),
+        ("blocked_seven_day", "Can't be used while you're at your weekly limit."),
+        ("blocked_opus", "Can't be used while you're at your Opus weekly limit."),
+        ("blocked_sonnet", "Can't be used while you're at your Sonnet weekly limit."),
+        ("blocked_other", "Can't be used while you're at another limit it doesn't refill."),
+        ("cannot_clear", "Doesn't refill the limit you've reached."),
+        ("needs_limit", "Usable once you reach a limit it refills."),
+        ("unavailable", "Claude reports this reset is unavailable right now."),
+        ("unknown", "Claude reports this reset is unavailable right now."),
+        (42, "Claude allows this reset once you reach a limit."),
+    ],
+)
+def test_claude_unavailable_reason_notes(reason, expected):
+    reset = claude._parse_banked_resets(
+        {"eligible": True, "grants": [{"id": "grant", "resets_left": 1,
+                                      "usable_now": False, "unavailable_reason": reason}]},
+        NOW,
+    )[0]
+    assert reset.note == expected
+
+
+@pytest.mark.parametrize("block", [{"eligible": True}, {"eligible": True, "grants": "bad"}])
+def test_claude_missing_or_invalid_grants(block):
+    assert claude._parse_banked_resets(block, NOW) == []
 
 
 @pytest.mark.parametrize(
