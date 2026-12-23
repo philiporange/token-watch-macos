@@ -202,8 +202,9 @@ private struct ProviderCard: View {
     let snapshot: ProviderSnapshot
     let showGeminiOtherModels: Bool
     let loc: Loc
+    @Environment(\.colorScheme) private var colorScheme
 
-    private var accent: Color { AppTheme.accent(for: snapshot.provider) }
+    private var accent: Color { AppTheme.chartAccent(for: snapshot.provider, dark: colorScheme == .dark) }
     private var isRefreshing: Bool { store.refreshingProviders.contains(snapshot.provider) }
     private var lastUpdated: Date? { store.lastUpdatedByProvider[snapshot.provider] }
 

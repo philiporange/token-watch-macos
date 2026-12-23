@@ -158,12 +158,40 @@ struct UsageHistoryTests {
         let item = series(points: [point], current: current)
         #expect(UsageHistoryChart.points(item) == [point, current])
         let response = UsageHistory.response(series: [item], range: .day, now: now)
-        let domain = UsageHistoryChart.domain(series: item, response: response)
-        #expect(domain.lowerBound == now.addingTimeInterval(-86400))
-        #expect(domain.upperBound == now.addingTimeInterval(21600))
+        let domain = UsageHistoryChart.domain(response)
+        #expect(domain == now.addingTimeInterval(-3600)...now.addingTimeInterval(72), "Trims to the readings when nothing resets ahead.")
         let projection = UsageHistoryProjection(method: "trend", ratePerHour: 10, atReset: 120, limitAt: nil,
             from: .init(t: now, used: 20), to: .init(t: now.addingTimeInterval(36000), used: 120))
-        #expect(UsageHistoryChart.clipped(projection, end: domain.upperBound) == .init(t: domain.upperBound, used: 80))
+        let end = now.addingTimeInterval(21600)
+        #expect(UsageHistoryChart.clipped(projection, end: end) == .init(t: end, used: 80))
+    }
+
+    @Test func chartDomainReachesTheResetWithinAQuarterOfTheRange() {
+        func upperBound(resetIn hours: Double) -> Date {
+            let first = UsageHistoryPoint(t: now.addingTimeInterval(-86400), used: 10)
+            let current = UsageHistoryPoint(t: now, used: 20, resetsAt: now.addingTimeInterval(hours * 3600))
+            let response = UsageHistory.response(series: [series(points: [first], current: current)], range: .day, now: now)
+            return UsageHistoryChart.domain(response).upperBound
+        }
+        #expect(upperBound(resetIn: 2) == now.addingTimeInterval(7200 + 1728))
+        #expect(upperBound(resetIn: 48) == now.addingTimeInterval(21600))
+    }
+
+    @Test func chartSplitsWindowsAndDropsFlatReadings() {
+        func point(_ hour: Double, _ used: Double, reset: Double? = nil) -> UsageHistoryPoint {
+            .init(t: now.addingTimeInterval(hour * 3600), used: used, resetsAt: reset.map { now.addingTimeInterval($0 * 3600) })
+        }
+        let rising = [point(0, 10, reset: 5), point(1, 40, reset: 5)]
+        let restarted = [point(2, 5, reset: 7), point(3, 6, reset: 7)]
+        let afterReset = [point(8, 6, reset: 12)]
+        #expect(UsageHistoryChart.segments(rising + restarted + afterReset, kind: "5h") == [rising, restarted, afterReset])
+
+        let idle = [point(0, 0, reset: 0.5), point(1, 0, reset: 1.5), point(2, 0)]
+        #expect(UsageHistoryChart.segments(idle, kind: "5h") == [idle])
+        #expect(UsageHistoryChart.segments([point(0, 0), point(6, 0)], kind: "5h").count == 2)
+
+        let flat = [point(0, 1), point(1, 5), point(2, 5), point(3, 5), point(4, 9)]
+        #expect(UsageHistoryChart.simplified(flat) == [flat[0], flat[1], flat[3], flat[4]])
     }
 
     @Test @MainActor func storeRecordsFreshReadingsOnly() async throws {

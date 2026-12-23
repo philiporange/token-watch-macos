@@ -22,6 +22,26 @@ enum AppTheme {
     /// A rose accent for Command Code
     static let commandCodeAccent: Color = Color(red: 0.80, green: 0.22, blue: 0.48)
 
+    /// Returns the provider's accent for lines and bars, stepped where needed to
+    /// keep at least 3:1 contrast with the light or dark window background.
+    static func chartAccent(for provider: ProviderKind, dark: Bool) -> Color {
+        guard dark else {
+            switch provider {
+            case .claude: return Color(red: 0.88, green: 0.38, blue: 0.04)
+            case .gemini: return Color(red: 0.14, green: 0.57, blue: 0.27)
+            default: return accent(for: provider)
+            }
+        }
+        switch provider {
+        case .zai: return Color(red: 0.70, green: 0.48, blue: 0.96)
+        case .muse: return Color(red: 0.62, green: 0.70, blue: 0.92)
+        case .codex: return Color(red: 0.25, green: 0.60, blue: 1.00)
+        case .alicloud: return Color(red: 0.12, green: 0.66, blue: 0.66)
+        case .commandCode: return Color(red: 0.92, green: 0.38, blue: 0.62)
+        default: return accent(for: provider)
+        }
+    }
+
     /// Returns the accent color for the given provider.
     /// - Parameter provider: The provider kind to get the accent for
     /// - Returns: The accent color associated with the provider
