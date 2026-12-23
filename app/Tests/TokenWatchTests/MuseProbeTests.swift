@@ -2,6 +2,25 @@ import Foundation
 import Testing
 @testable import TokenWatch
 
+private final class MuseStubCounter: @unchecked Sendable {
+    var count = 0
+}
+
+private final class MuseSecretSource: @unchecked Sendable {
+    var stamp: String? = "stamp-1"
+    var results: [Result<String?, MuseError>]
+    private(set) var calls = 0
+
+    init(results: [Result<String?, MuseError>]) {
+        self.results = results
+    }
+
+    func next() -> Result<String?, MuseError> {
+        calls += 1
+        return results[min(calls - 1, results.count - 1)]
+    }
+}
+
 struct MuseProbeTests {
     @Test
     func credentialLoaderPrefersAuthFileTokenAndHonorsXDGConfigHome() throws {
@@ -117,6 +136,132 @@ struct MuseProbeTests {
         #expect(snapshot.fiveHour.usedPercentage == nil)
         #expect(snapshot.fiveHour.message == "Muse authentication failed. Run muse login again.")
         #expect(snapshot.weekly.message == snapshot.fiveHour.message)
+    }
+
+    @Test
+    func modificationStampParsesSecurityAttributeOutput() {
+        let output = """
+        keychain: "/Users/test/Library/Keychains/login.keychain-db"
+        version: 512
+        class: "genp"
+        attributes:
+            "mdat"<timedate>=0x32303236313031343037343830305A00  "20261014074800Z\\000"
+        """
+
+        #expect(MuseCredentialLoader.modificationStamp(fromKeychainAttributes: output) == "20261014074800Z")
+        #expect(MuseCredentialLoader.modificationStamp(fromKeychainAttributes: "no attributes") == nil)
+    }
+
+    @Test
+    func credentialLoaderReusesKeychainTokenWhileItemIsUnchanged() throws {
+        let source = MuseSecretSource(results: [.success(#"{"access_token": "cached-token"}"#)])
+        let loader = MuseCredentialLoader(
+            homeDirectory: URL(fileURLWithPath: "/nonexistent"),
+            environment: [:],
+            keychainSecretHandler: { source.next() },
+            keychainItemStampHandler: { source.stamp }
+        )
+
+        #expect(try loader.loadAccessToken() == "cached-token")
+        #expect(try loader.loadAccessToken() == "cached-token")
+        #expect(source.calls == 1)
+    }
+
+    @Test
+    func credentialLoaderRereadsKeychainWhenItemChanges() throws {
+        let source = MuseSecretSource(results: [
+            .success(#"{"access_token": "old-token"}"#),
+            .success(#"{"access_token": "new-token"}"#),
+        ])
+        let loader = MuseCredentialLoader(
+            homeDirectory: URL(fileURLWithPath: "/nonexistent"),
+            environment: [:],
+            keychainSecretHandler: { source.next() },
+            keychainItemStampHandler: { source.stamp }
+        )
+
+        #expect(try loader.loadAccessToken() == "old-token")
+        source.stamp = "stamp-2"
+        #expect(try loader.loadAccessToken() == "new-token")
+        #expect(source.calls == 2)
+    }
+
+    @Test
+    func credentialLoaderDoesNotRepromptAfterDenialUntilItemChanges() throws {
+        let source = MuseSecretSource(results: [.failure(.keychainAccessDenied)])
+        let loader = MuseCredentialLoader(
+            homeDirectory: URL(fileURLWithPath: "/nonexistent"),
+            environment: [:],
+            keychainSecretHandler: { source.next() },
+            keychainItemStampHandler: { source.stamp }
+        )
+
+        #expect(throws: MuseError.keychainAccessDenied) { try loader.loadAccessToken() }
+        #expect(throws: MuseError.keychainAccessDenied) { try loader.loadAccessToken() }
+        #expect(source.calls == 1)
+
+        source.stamp = "stamp-2"
+        #expect(throws: MuseError.keychainAccessDenied) { try loader.loadAccessToken() }
+        #expect(source.calls == 2)
+    }
+
+    @Test
+    func fetchRetriesOnceWithReloadedTokenAfterAuthenticationFailure() async throws {
+        let source = MuseSecretSource(results: [
+            .success(#"{"access_token": "stale-token"}"#),
+            .success(#"{"access_token": "fresh-token"}"#),
+        ])
+        let apiCalls = MuseStubCounter()
+        let probe = MuseProbe(
+            credentialLoader: MuseCredentialLoader(
+                homeDirectory: URL(fileURLWithPath: "/nonexistent"),
+                environment: [:],
+                keychainSecretHandler: { source.next() },
+                keychainItemStampHandler: { source.stamp }
+            ),
+            apiClient: MuseAPIClient { token in
+                apiCalls.count += 1
+                if token == "stale-token" {
+                    throw MuseError.authenticationFailed
+                }
+                return MuseAccountResponse(
+                    subscriptionTierName: "Muse Code High Usage",
+                    subscriptionUsage: MuseSubscriptionUsage(
+                        window: MuseUsageWindow(usedPercent: 12, resetsAt: 1_789_623_043),
+                        weekly: MuseUsageWindow(usedPercent: 34, resetsAt: 1_789_948_800)
+                    )
+                )
+            }
+        )
+
+        let snapshot = await probe.fetch()
+
+        #expect(apiCalls.count == 2)
+        #expect(snapshot.fiveHour.usedPercentage == 12)
+        #expect(snapshot.weekly.usedPercentage == 34)
+    }
+
+    @Test
+    func fetchDoesNotRetryWhenReloadedTokenIsIdentical() async throws {
+        let source = MuseSecretSource(results: [.success(#"{"access_token": "same-token"}"#)])
+        let apiCalls = MuseStubCounter()
+        let probe = MuseProbe(
+            credentialLoader: MuseCredentialLoader(
+                homeDirectory: URL(fileURLWithPath: "/nonexistent"),
+                environment: [:],
+                keychainSecretHandler: { source.next() },
+                keychainItemStampHandler: { source.stamp }
+            ),
+            apiClient: MuseAPIClient { _ in
+                apiCalls.count += 1
+                throw MuseError.authenticationFailed
+            }
+        )
+
+        let snapshot = await probe.fetch()
+
+        #expect(apiCalls.count == 1)
+        #expect(snapshot.fiveHour.message == "Muse authentication failed. Run muse login again.")
     }
 
     @Test

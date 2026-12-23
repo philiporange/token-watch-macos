@@ -8,6 +8,8 @@ from pathlib import Path
 import httpx
 import pytest
 
+import aipace_server.muse as muse_module
+
 from aipace_server.muse import (
     MuseError,
     fetch_muse_usage,
@@ -252,3 +254,102 @@ def test_fetch_handles_missing_credentials(tmp_path: Path) -> None:
         snapshot.weekly.message
         == "Muse credentials not found. Run muse login."
     )
+
+
+def test_keychain_item_stamp_parses_security_attributes(monkeypatch) -> None:
+    class FakePlatform:
+        @staticmethod
+        def system() -> str:
+            return "Darwin"
+
+    output = (
+        'keychain: "/Users/test/Library/Keychains/login.keychain-db"\n'
+        '    "mdat"<timedate>=0x32303236313031343037343830305A00  '
+        '"20261014074800Z\\000"\n'
+    )
+    monkeypatch.setattr(muse_module, "platform", FakePlatform)
+    monkeypatch.setattr(muse_module, "_read_command", lambda *args: output)
+
+    assert muse_module._keychain_item_stamp() == "20261014074800Z"
+
+
+def test_keychain_token_reused_until_item_stamp_changes(
+    tmp_path: Path, monkeypatch
+) -> None:
+    muse_module._clear_keychain_token_cache()
+    stamp = {"value": "stamp-1"}
+    raws = iter(
+        [
+            '{"access_token": "token-1"}',
+            '{"access_token": "token-2"}',
+        ]
+    )
+    reads: list[int] = []
+
+    def fake_read_keychain() -> str:
+        reads.append(1)
+        return next(raws)
+
+    monkeypatch.setattr(muse_module, "_read_keychain", fake_read_keychain)
+    monkeypatch.setattr(
+        muse_module, "_keychain_item_stamp", lambda: stamp["value"]
+    )
+    try:
+        assert load_muse_access_token(home=tmp_path, environment={}) == "token-1"
+        assert load_muse_access_token(home=tmp_path, environment={}) == "token-1"
+        assert len(reads) == 1
+
+        stamp["value"] = "stamp-2"
+        assert load_muse_access_token(home=tmp_path, environment={}) == "token-2"
+        assert len(reads) == 2
+    finally:
+        muse_module._clear_keychain_token_cache()
+
+
+def test_fetch_retries_with_reloaded_token_after_auth_failure(
+    tmp_path: Path, monkeypatch
+) -> None:
+    muse_module._clear_keychain_token_cache()
+    raws = iter(
+        [
+            '{"access_token": "stale-token"}',
+            '{"access_token": "fresh-token"}',
+        ]
+    )
+    monkeypatch.setattr(muse_module, "_read_keychain", lambda: next(raws))
+    monkeypatch.setattr(muse_module, "_keychain_item_stamp", lambda: "stamp-1")
+
+    seen: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request.headers["Authorization"])
+        if request.headers["Authorization"].endswith("stale-token"):
+            return httpx.Response(401, json={"error": "unauthorized"})
+        return httpx.Response(
+            200,
+            json={
+                "subs_tier_name": "Muse Code High Usage",
+                "subs_usage": {
+                    "window": {"used_percent": 42, "resets_at": 1789623043},
+                    "weekly": {"used_percent": 7, "resets_at": 1789948800},
+                },
+            },
+        )
+
+    try:
+        snapshot = asyncio.run(
+            fetch_muse_usage(
+                home=tmp_path,
+                environment={},
+                transport=httpx.MockTransport(handler),
+            )
+        )
+    finally:
+        muse_module._clear_keychain_token_cache()
+
+    assert [value.rsplit(" ", 1)[-1] for value in seen] == [
+        "stale-token",
+        "fresh-token",
+    ]
+    assert snapshot.five_hour.used_percentage == 42
+    assert snapshot.weekly.used_percentage == 7

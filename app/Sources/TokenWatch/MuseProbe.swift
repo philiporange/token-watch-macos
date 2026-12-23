@@ -21,29 +21,51 @@ struct MuseProbe: Sendable {
         }
 
         do {
-            let response = try await apiClient.fetchAccount(accessToken)
-            let window = response.subscriptionUsage?.window
-            let weekly = response.subscriptionUsage?.weekly
-
-            return ProviderSnapshot(
-                provider: .muse,
-                fiveHour: UsageWindow(
-                    kind: .fiveHour,
-                    usedPercentage: window?.usedPercent,
-                    resetsAt: date(fromSeconds: window?.resetsAt),
-                    message: window == nil ? "No 5h limit returned." : nil
-                ),
-                weekly: UsageWindow(
-                    kind: .weekly,
-                    usedPercentage: weekly?.usedPercent,
-                    resetsAt: date(fromSeconds: weekly?.resetsAt),
-                    message: weekly == nil ? "No weekly limit returned." : nil
-                ),
-                detail: response.subscriptionTierName
-            )
+            return snapshot(from: try await apiClient.fetchAccount(accessToken))
+        } catch MuseError.authenticationFailed {
+            // The stored token may have been rotated since it was cached.
+            // Reload it once and retry before reporting an auth failure.
         } catch {
             return failureSnapshot(error.localizedDescription)
         }
+
+        let refreshedToken: String
+        do {
+            refreshedToken = try credentialLoader.reloadAccessToken()
+        } catch {
+            return failureSnapshot(MuseError.authenticationFailed.localizedDescription)
+        }
+        guard refreshedToken != accessToken else {
+            return failureSnapshot(MuseError.authenticationFailed.localizedDescription)
+        }
+
+        do {
+            return snapshot(from: try await apiClient.fetchAccount(refreshedToken))
+        } catch {
+            return failureSnapshot(error.localizedDescription)
+        }
+    }
+
+    private func snapshot(from response: MuseAccountResponse) -> ProviderSnapshot {
+        let window = response.subscriptionUsage?.window
+        let weekly = response.subscriptionUsage?.weekly
+
+        return ProviderSnapshot(
+            provider: .muse,
+            fiveHour: UsageWindow(
+                kind: .fiveHour,
+                usedPercentage: window?.usedPercent,
+                resetsAt: date(fromSeconds: window?.resetsAt),
+                message: window == nil ? "No 5h limit returned." : nil
+            ),
+            weekly: UsageWindow(
+                kind: .weekly,
+                usedPercentage: weekly?.usedPercent,
+                resetsAt: date(fromSeconds: weekly?.resetsAt),
+                message: weekly == nil ? "No weekly limit returned." : nil
+            ),
+            detail: response.subscriptionTierName
+        )
     }
 
     private func failureSnapshot(_ message: String) -> ProviderSnapshot {
@@ -109,6 +131,58 @@ struct MuseProbe: Sendable {
     }
 }
 
+/// In-memory cache for the Muse Keychain token.
+///
+/// The Keychain item Muse writes is partition-locked to Meta's signing
+/// team (`teamid:V9WTTPBFK9`), so no other process can ever be granted
+/// silent access to it: "Always Allow" in the consent prompt adds the
+/// reader to the item's ACL, but the partition check runs first and the
+/// prompt returns on the next read. Reading the secret therefore has to
+/// happen as rarely as possible — once per stored-credential change,
+/// keyed by the item's modification stamp, which can be checked from the
+/// item's attributes without decrypting anything (and without a prompt).
+final class MuseKeychainTokenCache: @unchecked Sendable {
+    private let lock = NSLock()
+    private var cached: (stamp: String, token: String)?
+    private var deniedStamp: String?
+
+    func token(forStamp stamp: String) -> String? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let cached, cached.stamp == stamp else {
+            return nil
+        }
+        return cached.token
+    }
+
+    func isDenied(stamp: String) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return deniedStamp == stamp
+    }
+
+    func store(token: String, stamp: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        cached = (stamp: stamp, token: token)
+        if deniedStamp == stamp {
+            deniedStamp = nil
+        }
+    }
+
+    func storeDenied(stamp: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        deniedStamp = stamp
+    }
+
+    func invalidateToken() {
+        lock.lock()
+        defer { lock.unlock() }
+        cached = nil
+    }
+}
+
 struct MuseCredentialLoader: Sendable {
     static let keychainService = "ai.meta.dev.credentials"
     static let keychainAccount = "meta"
@@ -116,32 +190,68 @@ struct MuseCredentialLoader: Sendable {
     private let homeDirectory: URL
     private let environment: [String: String]
     private let keychainLoadOverride: Result<String?, MuseError>?
+    private let keychainSecretHandler: (@Sendable () -> Result<String?, MuseError>)?
+    private let keychainItemStampHandler: (@Sendable () -> String?)?
+    private let keychainCache: MuseKeychainTokenCache
 
     init(
         homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser,
         environment: [String: String] = ProcessInfo.processInfo.environment,
-        keychainLoadOverride: Result<String?, MuseError>? = nil
+        keychainLoadOverride: Result<String?, MuseError>? = nil,
+        keychainSecretHandler: (@Sendable () -> Result<String?, MuseError>)? = nil,
+        keychainItemStampHandler: (@Sendable () -> String?)? = nil,
+        keychainCache: MuseKeychainTokenCache = MuseKeychainTokenCache()
     ) {
         self.homeDirectory = homeDirectory
         self.environment = environment
         self.keychainLoadOverride = keychainLoadOverride
+        self.keychainSecretHandler = keychainSecretHandler
+        self.keychainItemStampHandler = keychainItemStampHandler
+        self.keychainCache = keychainCache
     }
 
     /// The muse launcher prefers a token stored in auth.json and falls back to
     /// the Keychain entry the CLI writes when auth.json says `storage: keychain`.
+    /// The Keychain secret is only decrypted when the item's modification
+    /// stamp has changed since the last successful read; otherwise the
+    /// in-memory token is reused and no consent prompt can appear.
     func loadAccessToken() throws -> String {
         if let token = loadFromAuthFile() {
             return token
         }
 
+        let stamp = keychainItemStamp()
+        if let stamp {
+            if let cached = keychainCache.token(forStamp: stamp) {
+                return cached
+            }
+            if keychainCache.isDenied(stamp: stamp) {
+                throw MuseError.keychainAccessDenied
+            }
+        }
+
         switch loadFromKeychain() {
         case .success(let raw?):
-            return try decodeSecret(raw)
+            let token = try decodeSecret(raw)
+            if let stamp {
+                keychainCache.store(token: token, stamp: stamp)
+            }
+            return token
         case .success(nil):
             throw MuseError.credentialsNotFound
         case .failure(let error):
+            if error == .keychainAccessDenied, let stamp {
+                keychainCache.storeDenied(stamp: stamp)
+            }
             throw error
         }
+    }
+
+    /// Drop the cached Keychain token and read the stored credential again.
+    /// Used after the API rejects a token, in case Muse has rotated it.
+    func reloadAccessToken() throws -> String {
+        keychainCache.invalidateToken()
+        return try loadAccessToken()
     }
 
     func decodeSecret(_ raw: String) throws -> String {
@@ -174,7 +284,61 @@ struct MuseCredentialLoader: Sendable {
         return Self.trimmed(meta["access_token"] as? String)
     }
 
+    /// The item's modification stamp, read from its attributes only.
+    /// Unlike the secret, attributes can be read without decrypting the
+    /// item, so this never triggers a consent prompt.
+    private func keychainItemStamp() -> String? {
+        if let keychainItemStampHandler {
+            return keychainItemStampHandler()
+        }
+        if keychainLoadOverride != nil || keychainSecretHandler != nil {
+            return nil
+        }
+        guard let output = try? ProcessRunner.runSync(
+            executable: "/usr/bin/security",
+            arguments: [
+                "find-generic-password",
+                "-s", Self.keychainService,
+                "-a", Self.keychainAccount,
+            ],
+            input: nil,
+            timeout: 10,
+            currentDirectory: nil
+        ) else {
+            return nil
+        }
+        return Self.modificationStamp(fromKeychainAttributes: output)
+    }
+
+    /// Extract the `mdat` timestamp from `security find-generic-password`
+    /// attribute output, where it appears as hex-encoded text.
+    static func modificationStamp(fromKeychainAttributes output: String) -> String? {
+        guard let marker = output.range(of: "\"mdat\"<timedate>=0x") else {
+            return nil
+        }
+        let hex = output[marker.upperBound...].prefix { $0.isHexDigit }
+        guard hex.count >= 2, hex.count.isMultiple(of: 2) else {
+            return nil
+        }
+        var bytes: [UInt8] = []
+        var index = hex.startIndex
+        while index < hex.endIndex {
+            let next = hex.index(index, offsetBy: 2)
+            guard let byte = UInt8(hex[index ..< next], radix: 16) else {
+                return nil
+            }
+            bytes.append(byte)
+            index = next
+        }
+        let stamp = String(decoding: bytes, as: UTF8.self)
+            .trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: "\0")))
+        return stamp.isEmpty ? nil : stamp
+    }
+
     private func loadFromKeychain() -> Result<String?, MuseError> {
+        if let keychainSecretHandler {
+            return keychainSecretHandler()
+        }
         if let keychainLoadOverride {
             return keychainLoadOverride
         }
