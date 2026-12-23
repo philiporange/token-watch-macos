@@ -1,3 +1,4 @@
+:root { --claude: #bf4f2e; --gemini: #21813c; --surface: #fcfcf9; }
 .history-intro { padding: 64px 0 30px; }
 .history-controls { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 14px; }
 .history-controls button {
@@ -9,35 +10,61 @@
 .history-provider { margin-top: 38px; }
 .history-provider > h2 { margin-bottom: 16px; font-size: 25px; }
 .history-chart { background: var(--card); border: 1px solid var(--line); border-radius: 20px; padding: 22px; margin: 14px 0; }
-.history-chart h3 { margin: 0 0 8px; font-size: 16px; }
-.history-chart svg { display: block; width: 100%; height: auto; overflow: visible; }
-.history-chart svg text { fill: var(--muted); font-size: 12px; }
-.history-chart svg .grid { stroke: var(--line); }
-.history-chart svg .limit { stroke: var(--muted); stroke-dasharray: 3 4; }
-.history-chart svg .reset { stroke: var(--muted); stroke-dasharray: 2 5; }
-.history-chart svg .usage { stroke: var(--codex); fill: none; stroke-width: 2.5; }
-.history-chart svg .average { stroke: var(--claude); stroke-dasharray: 9 5; fill: none; stroke-width: 2; }
-.history-chart svg .trend { stroke: var(--gemini); stroke-dasharray: 3 4; fill: none; stroke-width: 2; }
-.history-chart svg .point { fill: var(--codex); stroke: var(--card); stroke-width: 1.5; cursor: pointer; }
-.chart-legend { display: flex; flex-wrap: wrap; gap: 16px; font-size: 12px; color: var(--muted); margin: 8px 0; }
-.chart-legend span::before { content: ""; display: inline-block; width: 20px; border-top: 2px solid var(--codex); margin: 0 6px 3px 0; }
-.chart-legend .average::before { border-top: 2px dashed var(--claude); }
-.chart-legend .trend::before { border-top: 2px dotted var(--gemini); }
-.projection-summary, .chart-tooltip { color: var(--muted); font-size: 12px; line-height: 1.6; margin: 5px 0; overflow-wrap: anywhere; }
-.chart-tooltip { min-height: 20px; color: var(--ink); }
+.chart-header { display: flex; justify-content: space-between; gap: 16px; margin-bottom: 14px; }
+.history-chart h3 { display: flex; align-items: baseline; gap: 8px; margin: 0; font-size: 16px; }
+.series-dot { flex: none; width: 9px; height: 9px; border-radius: 50%; background: var(--accent); }
+.chart-reset { margin: 4px 0 0; color: var(--muted); font-size: 12px; }
+.chart-current { font-size: 27px; font-weight: 600; line-height: 1.1; letter-spacing: -0.02em; }
+.chart-frame { position: relative; margin-bottom: 10px; border-radius: 6px; touch-action: pan-y; cursor: crosshair; }
+.chart-frame:focus { outline: none; }
+.chart-frame:focus-visible { outline: 2px solid var(--accent); outline-offset: 5px; }
+.history-chart svg { display: block; width: 100%; height: 236px; overflow: visible; }
+.history-chart svg text { fill: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.history-chart svg line, .history-chart svg .usage { fill: none; stroke-linecap: round; stroke-linejoin: round; }
+.history-chart svg .grid { stroke: var(--ink); stroke-opacity: 0.08; }
+.history-chart svg .tick { stroke: var(--ink); stroke-opacity: 0.2; }
+.history-chart svg .limit { stroke: var(--ink); stroke-opacity: 0.45; stroke-dasharray: 6 4; stroke-linecap: butt; }
+.history-chart svg .reset { stroke: var(--ink); stroke-opacity: 0.3; }
+.history-chart svg .crosshair { stroke: var(--ink); stroke-opacity: 0.35; }
+.history-chart svg .forecast { fill: var(--ink); fill-opacity: 0.03; }
+.history-chart svg .fill-top { stop-color: var(--accent); stop-opacity: 0.28; }
+.history-chart svg .fill-bottom { stop-color: var(--accent); stop-opacity: 0.04; }
+.history-chart svg .usage { stroke: var(--accent); }
+.history-chart svg .average { stroke: var(--accent); stroke-width: 2; stroke-dasharray: 6 5; }
+.history-chart svg .trend { stroke: var(--muted); stroke-width: 2; stroke-dasharray: 0.5 5; }
+.history-chart svg .single { fill: var(--accent); }
+.history-chart svg .point { fill: var(--accent); stroke: var(--surface); stroke-width: 2; }
+.chart-tooltip {
+  position: absolute; top: 8px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px;
+  background: var(--surface); box-shadow: 0 2px 10px rgba(0, 0, 0, 0.16); pointer-events: none; white-space: nowrap;
+}
+.chart-tooltip strong, .chart-tooltip span { display: block; }
+.chart-tooltip strong { font-size: 14px; font-weight: 600; }
+.chart-tooltip span { color: var(--muted); font-size: 12px; }
+.projection-row { display: grid; grid-template-columns: 26px 86px 1fr; gap: 10px; align-items: baseline; margin-top: 6px; font-size: 12px; }
+.projection-detail { color: var(--muted); font-size: 12px; }
+.swatch { align-self: center; border-top: 2px dashed var(--accent); }
+.swatch.trend { border-top: 2px dotted var(--muted); }
+.visually-hidden { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .history-table-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 12px; }
 .history-table { border-collapse: collapse; width: 100%; font-size: 12px; background: var(--card); text-align: left; }
 .history-table th, .history-table td { padding: 12px; border-bottom: 1px solid var(--line); vertical-align: top; white-space: nowrap; }
 .history-table th { color: var(--muted); font-weight: 600; }
 .history-table caption { text-align: left; padding: 12px; font-weight: 600; }
 @media (max-width: 500px) {
-  .history-chart { padding: 14px 10px; }
+  .history-chart { padding: 16px 14px; }
   .history-intro { padding-top: 44px; }
-  .history-chart svg text { font-size: 14px; }
 }
 @media (prefers-color-scheme: dark) {
-  :root { color-scheme: dark; --ink: #efeee8; --muted: #aaa99f; --line: rgba(240, 239, 231, .16); --paper: #191a1b; --card: #232426; --codex: #82aefa; --claude: #ed967a; --gemini: #79c993; }
+  :root {
+    color-scheme: dark; --ink: #efeee8; --muted: #aaa99f; --line: rgba(240, 239, 231, .16); --paper: #191a1b; --card: #232426; --surface: #232426;
+    --claude: #ed967a; --codex: #82aefa; --gemini: #79c993; --zai: #bb9bfa; --muse: #9db3ea; --alicloud: #64c6c4; --commandcode: #ed86b4;
+  }
   .refresh-button { background: var(--card); }
   .refresh-button:hover { background: #303135; }
   .notice { color: #f4a48e; }
+}
+@media (forced-colors: active) {
+  .history-chart svg line, .history-chart svg .usage { stroke: CanvasText; stroke-opacity: 1; }
+  .history-chart svg .point, .history-chart svg .single { fill: Highlight; stroke: Canvas; }
 }
