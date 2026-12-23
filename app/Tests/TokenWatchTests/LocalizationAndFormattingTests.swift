@@ -123,7 +123,11 @@ import Testing
             ModelUsageWindow(modelName: "Fable 5.1", window: makeWindow(.modelWeekly, used: 63), isActive: true),
         ])
         let claudeContent = StatusItemFormatter.content(name: "Cl", snapshot: claude, longWindowOnly: true)
-        #expect(claudeContent.metrics == [StatusItemMetric(label: "", value: "63%", isModelScoped: false)])
+        #expect(claudeContent.metrics == [StatusItemMetric(label: "", value: "42%", isModelScoped: false)])
+        let fableContent = StatusItemFormatter.content(name: "Cl", snapshot: claude, longWindowOnly: true, showsFable: true)
+        #expect(fableContent.metrics == [StatusItemMetric(label: "", value: "63%", isModelScoped: false)])
+        let withoutFable = StatusItemFormatter.content(name: "Cx", snapshot: snap, longWindowOnly: true, showsFable: true)
+        #expect(withoutFable.metrics.first?.value == "42%")
 
         let defaults = UserDefaults(suiteName: "LongWindowOnlyTests")!
         defaults.removePersistentDomain(forName: "LongWindowOnlyTests")
@@ -131,6 +135,10 @@ import Testing
         defaults.set(true, forKey: MenuBarVisibility.longWindowOnlyKey(for: .muse))
         #expect(MenuBarVisibility.showsLongWindowOnly(.muse, userDefaults: defaults) == true)
         #expect(MenuBarVisibility.longWindowOnlyKey(for: .zai) == "menuBarLongWindowOnlyZai")
+        #expect(MenuBarVisibility.showsFable(.claude, userDefaults: defaults) == false)
+        defaults.set(true, forKey: MenuBarVisibility.claudeShowsFableKey)
+        #expect(MenuBarVisibility.showsFable(.claude, userDefaults: defaults) == true)
+        #expect(MenuBarVisibility.showsFable(.codex, userDefaults: defaults) == false)
     }
 
     @Test func formatterDropsErroredLongWindow() {

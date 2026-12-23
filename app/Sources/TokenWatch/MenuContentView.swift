@@ -503,6 +503,7 @@ struct SettingsView: View {
 
     @AppStorage("appLanguage") private var appLanguageRaw = AppLanguage.english.rawValue
     @AppStorage("showGeminiOtherModels") private var showGeminiOtherModels = false
+    @AppStorage(MenuBarVisibility.claudeShowsFableKey) private var claudeShowsFable = false
 
     @AppStorage(UsageAPISettings.enabledKey) private var usageAPIEnabled = false
     @AppStorage(UsageAPISettings.lanEnabledKey) private var usageAPILANEnabled = false
@@ -614,6 +615,16 @@ struct SettingsView: View {
         Section {
             ForEach(ProviderKind.allCases, id: \.self) { provider in
                 agentRow(provider)
+            }
+
+            VStack(alignment: .leading, spacing: 2) {
+                Toggle(loc.claudeShowsFable, isOn: $claudeShowsFable)
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+                    .disabled(!(longWindowOnlyTicks[.claude] ?? false))
+                Text(loc.claudeShowsFableDesc)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
 
             VStack(alignment: .leading, spacing: 2) {

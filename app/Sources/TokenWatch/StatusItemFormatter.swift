@@ -27,7 +27,8 @@ enum StatusItemFormatter {
     static func content(
         name: String,
         snapshot: ProviderSnapshot,
-        longWindowOnly: Bool = false
+        longWindowOnly: Bool = false,
+        showsFable: Bool = false
     ) -> StatusItemProviderUsage {
         if longWindowOnly {
             if !snapshot.showsLongWindow {
@@ -36,7 +37,7 @@ enum StatusItemFormatter {
                     metrics: [StatusItemMetric(label: "", value: "∞", isModelScoped: false)]
                 )
             }
-            let value = percentSuffixed(compactValue(for: longWindowOnlyWindow(for: snapshot)))
+            let value = percentSuffixed(compactValue(for: longWindowOnlyWindow(for: snapshot, showsFable: showsFable)))
             return StatusItemProviderUsage(
                 name: name,
                 metrics: [StatusItemMetric(label: "", value: value, isModelScoped: false)]
@@ -91,9 +92,10 @@ enum StatusItemFormatter {
         return parts.joined(separator: " · ")
     }
 
-    /// The single window shown in 7d-only mode: a Fable-scoped weekly limit
-    /// when the provider reports one (Claude), otherwise the long window.
-    static func longWindowOnlyWindow(for snapshot: ProviderSnapshot) -> UsageWindow {
+    /// The single window shown in 7d-only mode: the long window, or the
+    /// Fable-scoped weekly limit when requested and reported.
+    static func longWindowOnlyWindow(for snapshot: ProviderSnapshot, showsFable: Bool) -> UsageWindow {
+        guard showsFable else { return snapshot.weekly }
         let fable = snapshot.modelWindows.first { $0.modelName.lowercased().contains("fable") }
         return fable?.window ?? snapshot.weekly
     }

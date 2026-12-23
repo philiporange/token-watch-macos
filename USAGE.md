@@ -89,7 +89,7 @@ macOS may ask you to approve a Keychain prompt; that is the app reading the exis
 | Section | Setting |
 |---------|---------|
 | General | Language; Launch at startup; Auto refresh interval (manual, 1, 2, 5, 10, 15 or 30 minutes). |
-| Agents | Per-provider status and instructions, a toggle per provider to show only the weekly (or monthly) percentage in the menu bar, and a toggle for showing Gemini's other models. |
+| Agents | Per-provider status and instructions, a toggle per provider to show only the weekly (or monthly) percentage in the menu bar, a toggle (off by default) to show Claude's Fable usage there instead of its weekly usage, and a toggle for showing Gemini's other models. |
 | Banked resets | Apply banked resets automatically before they expire (off by default); minutes before expiry (stepper); reminder notifications (on by default). |
 | Local API | Enable the API (off by default); port (default 8037); Share with iPhone; Copy pairing key; Regenerate key. |
 | Menu bar reveals | Agents left unticked are hidden from the menu bar but shown temporarily when their pace is above or below set percentages (pace reveal), when weekly or monthly usage is below a percentage (reset reveal), or when the weekly or monthly reset is less than a set number of hours away (nearing-reset reveal). |

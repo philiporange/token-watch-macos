@@ -85,6 +85,30 @@ struct Loc {
         }
     }
 
+    var claudeShowsFable: String {
+        switch lang {
+        case .english: return "Show Fable for Claude"
+        case .spanish: return "Mostrar Fable para Claude"
+        case .french: return "Afficher Fable pour Claude"
+        case .german: return "Fable für Claude anzeigen"
+        case .japanese: return "ClaudeにFableを表示"
+        case .korean: return "Claude에 Fable 표시"
+        case .chineseSimplified: return "为 Claude 显示 Fable"
+        }
+    }
+
+    var claudeShowsFableDesc: String {
+        switch lang {
+        case .english: return "With \"7d only\" on, show Claude's Fable usage in the menu bar instead of its weekly usage."
+        case .spanish: return "Con \"Solo 7d\" activado, muestra en la barra de menú el uso de Fable de Claude en lugar del uso semanal."
+        case .french: return "Avec « 7j seulement » activé, afficher dans la barre des menus l'utilisation de Fable au lieu de l'utilisation hebdomadaire de Claude."
+        case .german: return "Wenn „Nur 7 T.“ aktiv ist, in der Menüleiste die Fable-Nutzung statt der wöchentlichen Nutzung von Claude anzeigen."
+        case .japanese: return "「7日のみ」がオンのとき、メニューバーにClaudeの週間使用量の代わりにFableの使用量を表示します。"
+        case .korean: return "\"7일만\"이 켜져 있으면 메뉴 바에 Claude의 주간 사용량 대신 Fable 사용량을 표시합니다."
+        case .chineseSimplified: return "启用“仅 7 天”时，菜单栏显示 Claude 的 Fable 用量，而非每周用量。"
+        }
+    }
+
     var geminiOtherModels: String {
         switch lang {
         case .english: return "Other Gemini Models"

@@ -207,6 +207,7 @@ enum MenuBarVisibility {
     static let nearingResetRevealEnabledKey = "nearingResetRevealEnabled"
     static let nearingResetRevealHoursKey = "nearingResetRevealHours"
     static let defaultNearingResetRevealHours: Double = 24
+    static let claudeShowsFableKey = "menuBarClaudeShowsFable"
 
     static func defaultsKey(for provider: ProviderKind) -> String {
         let base = "menuBarShow"
@@ -228,6 +229,12 @@ enum MenuBarVisibility {
 
     static func showsLongWindowOnly(_ provider: ProviderKind, userDefaults: UserDefaults = .standard) -> Bool {
         userDefaults.bool(forKey: longWindowOnlyKey(for: provider))
+    }
+
+    /// Whether the long-window-only pill shows the Fable limit in place of the
+    /// weekly limit. Only Claude offers the choice.
+    static func showsFable(_ provider: ProviderKind, userDefaults: UserDefaults = .standard) -> Bool {
+        provider == .claude && userDefaults.bool(forKey: claudeShowsFableKey)
     }
 
     static func showsInMenuBar(_ snapshot: ProviderSnapshot, userDefaults: UserDefaults = .standard, now: Date = .now) -> Bool {

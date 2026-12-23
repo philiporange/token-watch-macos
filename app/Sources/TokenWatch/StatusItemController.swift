@@ -193,7 +193,8 @@ final class StatusItemController: NSObject, NSMenuDelegate, NSPopoverDelegate {
         return StatusItemFormatter.content(
             name: name,
             snapshot: snapshot,
-            longWindowOnly: MenuBarVisibility.showsLongWindowOnly(provider, userDefaults: userDefaults)
+            longWindowOnly: MenuBarVisibility.showsLongWindowOnly(provider, userDefaults: userDefaults),
+            showsFable: MenuBarVisibility.showsFable(provider, userDefaults: userDefaults)
         )
     }
 
