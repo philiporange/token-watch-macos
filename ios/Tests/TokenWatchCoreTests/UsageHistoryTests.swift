@@ -41,6 +41,7 @@ private final class HistoryStubProtocol: URLProtocol {
 }
 
 final class UsageHistoryTests: XCTestCase, @unchecked Sendable {
+    private let now = ISO8601DateFormatter().date(from: "2026-10-29T12:00:00Z")!
     private func date(_ text: String) -> Date { ISO8601DateFormatter().date(from: text)! }
 
     func testFullContractResponseAndAllTimeNullSinceDecode() throws {
@@ -124,12 +125,8 @@ final class UsageHistoryTests: XCTestCase, @unchecked Sendable {
     func testDomainsPlottingAndProjectionClipping() throws {
         let history = try UsageHistory.decode(historyFixture)
         let now = history.generatedAt
-        for range in UsageHistoryRange.allCases where range != .all {
-            let span = try XCTUnwrap(range.duration)
-            XCTAssertEqual(range.xDomain(now: now).lowerBound, now.addingTimeInterval(-span))
-            XCTAssertEqual(range.xDomain(now: now).upperBound, now.addingTimeInterval(span / 4))
-        }
-        XCTAssertEqual(history.xDomain(now: now), UsageHistoryRange.week.xDomain(now: now))
+        // The earliest plotted reading is later than `since`; the reset is far ahead, so the quarter-span cap applies.
+        XCTAssertEqual(history.xDomain(now: now), date("2026-10-28T12:00:00Z")...date("2026-10-29T18:00:00Z"))
         let series = history.series[0]
         XCTAssertEqual(series.plottedLine.count, 3)
         XCTAssertEqual(series.plottedLine.last, series.current)
@@ -138,11 +135,6 @@ final class UsageHistoryTests: XCTestCase, @unchecked Sendable {
             window: series.window, label: series.label, kind: series.kind, points: [series.current],
             current: series.current, projections: [])
         XCTAssertEqual(alreadyStored.plottedLine, [series.current])
-        let first = try XCTUnwrap(series.points.first).t
-        let domain = UsageHistoryRange.all.xDomain(now: now, firstPoint: first)
-        XCTAssertEqual(domain.lowerBound, first)
-        XCTAssertEqual(domain.upperBound, now.addingTimeInterval(now.timeIntervalSince(first) / 4))
-        XCTAssertGreaterThan(UsageHistoryRange.all.xDomain(now: now).upperBound, now)
         let average = series.projections[0]
         let end = now.addingTimeInterval(3600 * 12)
         let clipped = average.clipped(to: end)
@@ -166,5 +158,63 @@ final class UsageHistoryTests: XCTestCase, @unchecked Sendable {
         XCTAssertEqual(series.projections[1].label(kind: "5h"), "1 h trend")
         XCTAssertEqual(series.projections[1].label(kind: "Month"), "3 d trend")
         XCTAssertEqual(series.projections[1].label(kind: "Model"), "24 h trend")
+    }
+
+    func testDomainFollowsFirstReadingResetAndOneHourMinimum() throws {
+        func response(points: [UsageHistoryPoint], reset: Date?, since: Date?) -> UsageHistory {
+            let current = UsageHistoryPoint(t: now, used: 20, resetsAt: reset)
+            let series = UsageHistorySeries(id: "a", provider: "claude", providerName: "Claude", window: "w", label: "W",
+                kind: "Week", points: points, current: current, projections: [])
+            return UsageHistory(generatedAt: now, range: .day, since: since,
+                                rules: .init(intervalMinutes: 60, changePoints: 1), series: [series])
+        }
+        let first = UsageHistoryPoint(t: now.addingTimeInterval(-86400), used: 10)
+        let hour = 3600.0
+        XCTAssertEqual(response(points: [first], reset: now.addingTimeInterval(2 * hour), since: nil).xDomain(now: now),
+                       now.addingTimeInterval(-86400)...now.addingTimeInterval(2 * hour + 1728))
+        XCTAssertEqual(response(points: [first], reset: now.addingTimeInterval(48 * hour), since: nil).xDomain(now: now).upperBound,
+                       now.addingTimeInterval(6 * hour))
+        XCTAssertEqual(response(points: [first], reset: nil, since: now.addingTimeInterval(-3 * hour)).xDomain(now: now).lowerBound,
+                       now.addingTimeInterval(-3 * hour))
+        XCTAssertEqual(response(points: [], reset: nil, since: nil).xDomain(now: now),
+                       now.addingTimeInterval(-hour)...now.addingTimeInterval(hour * 0.02))
+    }
+
+    func testSegmentsSplitWindowsAndSimplifiedDropsFlatReadings() {
+        func point(_ hour: Double, _ used: Double, reset: Double? = nil) -> UsageHistoryPoint {
+            .init(t: now.addingTimeInterval(hour * 3600), used: used, resetsAt: reset.map { now.addingTimeInterval($0 * 3600) })
+        }
+        let rising = [point(0, 10, reset: 5), point(1, 40, reset: 5)]
+        let restarted = [point(2, 5, reset: 7), point(3, 6, reset: 7)]
+        let afterReset = [point(8, 6, reset: 12)]
+        XCTAssertEqual(UsageHistorySeries.segments(rising + restarted + afterReset, kind: "5h"), [rising, restarted, afterReset])
+
+        let idle = [point(0, 0, reset: 0.5), point(1, 0, reset: 1.5), point(2, 0)]
+        XCTAssertEqual(UsageHistorySeries.segments(idle, kind: "5h"), [idle])
+        XCTAssertEqual(UsageHistorySeries.segments([point(0, 0), point(6, 0)], kind: "5h").count, 2)
+        XCTAssertEqual(UsageHistorySeries.segments([point(0, 3), point(167, 4), point(336, 5)], kind: "Week").count, 2)
+        XCTAssertEqual(UsageHistorySeries.segments([], kind: "Week"), [])
+
+        let flat = [point(0, 1), point(1, 5), point(2, 5), point(3, 5), point(4, 9)]
+        XCTAssertEqual(UsageHistorySeries.simplified(flat), [flat[0], flat[1], flat[3], flat[4]])
+    }
+
+    func testAxisTicksAreRoundBoundariesWithinThePlot() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        let end = date("2026-10-29T12:00:00Z")
+        let day = end.addingTimeInterval(-86400)...end.addingTimeInterval(6 * 3600)
+        let hours = HistoryAxis.ticks(in: day, calendar: calendar)
+        XCTAssertLessThanOrEqual(hours.count, 4)
+        XCTAssertFalse(hours.isEmpty)
+        XCTAssertTrue(hours.allSatisfy { calendar.component(.minute, from: $0) == 0 && day.contains($0) })
+        let week = end.addingTimeInterval(-7 * 86400)...end.addingTimeInterval(2 * 86400)
+        let days = HistoryAxis.ticks(in: week, calendar: calendar)
+        XCTAssertTrue((1...4).contains(days.count))
+        XCTAssertTrue(days.allSatisfy { calendar.component(.hour, from: $0) == 0 })
+        let year = end.addingTimeInterval(-365 * 86400)...end.addingTimeInterval(90 * 86400)
+        let months = HistoryAxis.ticks(in: year, calendar: calendar)
+        XCTAssertTrue((1...4).contains(months.count))
+        XCTAssertTrue(months.allSatisfy { calendar.component(.day, from: $0) == 1 })
     }
 }
